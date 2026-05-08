@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Air Draw</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <style>
+        body {
+            margin: 0;
+            background: #0f0f0f;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        #controls {
+            position: absolute;
+            top: 20px;
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px 25px;
+            border-radius: 50px;
+            display: flex;
+            gap: 20px;
+            align-items: center;
+            backdrop-filter: blur(10px);
+            border: 1px solid #333;
+        }
+
+        .input-group { display: flex; align-items: center; gap: 10px; }
+
+        label { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
+
+        canvas { position: absolute; top: 0; left: 0; }
+        
+        #video-container {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 200px;
+            height: 150px;
+            border-radius: 10px;
+            overflow: hidden;
+            border: 2px solid #444;
+            transform: scaleX(-1); /* Mirror view */
+        }
+
+        video { width: 100%; height: 100%; object-fit: cover; }
+
+        .status {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            background: rgba(255, 255, 255, 0.1);
+            padding: 10px 20px;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="controls">
+        <div class="input-group">
+            <label>Color</label>
+            <input type="color" id="colorPicker" value="#00ffcc">
+        </div>
+        <div class="input-group">
+            <label>Thickness</label>
+            <input type="range" id="thickness" min="1" max="20" value="5">
+        </div>
+        <div style="font-size: 11px; color: #888;">
+            ☝️ Draw | ✋ Clear | ✊ Pause
+        </div>
+    </div>
+
+    <canvas id="paintCanvas"></canvas>
+    
+    <div id="video-container">
+        <video id="input_video"></video>
+    </div>
+
+    <div class="status" id="gestureStatus">Detecting hand...</div>
+
+    <script>
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('paintCanvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const statusDiv = document.getElementById('gestureStatus');
+        const colorPicker = document.getElementById('colorPicker');
+        const thicknessSlider = document.getElementById('thickness');
+
+        let isDrawing = false;
+        let lastX = 0;
+        let lastY = 0;
+
+        // Initialize Canvas Size
+        function resize() {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+            canvasCtx.lineCap = 'round';
+            canvasCtx.lineJoin = 'round';
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function drawLine(x, y) {
+            canvasCtx.beginPath();
+            canvasCtx.moveTo(lastX, lastY);
+            canvasCtx.lineTo(x, y);
+            
+            // Neon Glow Effect
+            canvasCtx.strokeStyle = colorPicker.value;
+            canvasCtx.lineWidth = thicknessSlider.value;
+            canvasCtx.shadowBlur = 15;
+            canvasCtx.shadowColor = colorPicker.value;
+            
+            canvasCtx.stroke();
+            [lastX, lastY] = [x, y];
+        }
+
+        function onResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // Coordinates of key points (mirrored)
+                const indexTip = landmarks[8];
+                const x = (1 - indexTip.x) * canvasElement.width;
+                const y = indexTip.y * canvasElement.height;
+
+                // Gesture Logic
+                const isIndexUp = landmarks[8].y < landmarks[6].y;
+                const isMiddleUp = landmarks[12].y < landmarks[10].y;
+                const isRingUp = landmarks[16].y < landmarks[14].y;
+                const isPinkyUp = landmarks[20].y < landmarks[18].y;
+
+                // 1. CLEAR: All fingers up (Open Palm)
+                if (isIndexUp && isMiddleUp && isRingUp && isPinkyUp) {
+                    statusDiv.innerText = "Action: CLEARING";
+                    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+                    isDrawing = false;
+                } 
+                // 2. PAUSE: All fingers down (Fist)
+                else if (!isIndexUp && !isMiddleUp && !isRingUp && !isPinkyUp) {
+                    statusDiv.innerText = "Action: PAUSED (Fist)";
+                    isDrawing = false;
+                }
+                // 3. DRAW: Only Index Up
+                else if (isIndexUp && !isMiddleUp) {
+                    statusDiv.innerText = "Action: DRAWING";
+                    if (!isDrawing) {
+                        isDrawing = true;
+                        [lastX, lastY] = [x, y];
+                    }
+                    drawLine(x, y);
+                } else {
+                    isDrawing = false;
+                    statusDiv.innerText = "Action: HOVERING";
+                }
+            } else {
+                statusDiv.innerText = "No hand detected";
+                isDrawing = false;
+            }
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({image: videoElement});
+            },
+            width: 640,
+            height: 480
+        });
+        camera.start();
+    </script>
+</body>
+</html>
